@@ -1,0 +1,7 @@
+[[permission]]
+identifier = "manage-bridge"
+description = "Control Local AI Bridge through its desktop commands"
+commands.allow = [
+    "request", "service_status", "start_service", "stop_service",
+    "restart_service", "configure_service", "pick_folder"
+]

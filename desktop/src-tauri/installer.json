@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "active": true,
+    "useLocalToolsDir": true,
+    "resources": { "build/lab-service/": "lab-service/" }
+  }
+}

@@ -1,0 +1,45 @@
+[project]
+name = "local-ai-bridge"
+version = "0.1.4"
+description = "Connect any web or desktop AI client (Gemini, Claude, ChatGPT, Perplexity, VS Code, or custom OAuth MCP clients) to your Windows PC over MCP with tiered file access, scoped CLI rules, active grants management, and optional persistent UAC admin commands."
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.120,<1",
+    "pydantic>=2.11,<3",
+    "pydantic-settings>=2.10,<3",
+    "pywin32>=311; sys_platform == 'win32'",
+    "uvicorn>=0.35,<1",
+    "httpx>=0.28,<0.29",
+    "mcp>=1.20,<2",
+    "pyjwt[crypto]>=2.10,<3",
+    "ngrok>=1.4,<2",
+    "pyyaml>=6.0.3,<7",
+    "playwright>=1.51,<2",
+]
+
+[project.scripts]
+lab = "local_ai_bridge.cli:main"
+
+[dependency-groups]
+package = ["pyinstaller>=6.17,<7; sys_platform == 'win32'"]
+dev = ["httpx2>=2,<3", "pytest>=8.4,<10", "ruff>=0.13,<1"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "backend/src"
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+extend-exclude = ["desktop/node_modules", "desktop/src-tauri/target"]
+src = ["backend/src", "backend/tests"]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

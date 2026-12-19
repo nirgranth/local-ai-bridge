@@ -1,0 +1,6 @@
+{
+  "identifier": "dashboard",
+  "description": "The local dashboard can manage its own service and open the folder picker.",
+  "windows": ["main"],
+  "permissions": ["manage-bridge"]
+}
