@@ -509,7 +509,7 @@ class Tunnel:
                     await verify(self.public, self.probe_network)
                     if self.forwarder:
                         self.monitor = asyncio.create_task(self._watch(self.forwarder))
-                    self.service.bump_epoch("web_mcp")
+                    await asyncio.to_thread(self.service.bump_epoch, "web_mcp")
                     self.ready = True
                     with connect(self.service.database) as db:
                         audit(db, "web_mcp.start", None)
@@ -570,6 +570,13 @@ class Tunnel:
                 )
                 await self._close()
 
+    def _reset_service_sessions(self, public: Public) -> None:
+        self.service.bump_epoch("web_mcp")
+        linked = public.oauth.linked()
+        with self.service.lock:
+            for cid in linked:
+                self.service.approvals.cancel(client_id=cid)
+
     async def _close(self):
         self.ready = False
         if self.public:
@@ -587,10 +594,7 @@ class Tunnel:
         if self.listener:
             self.listener.close()
         if self.public:
-            self.service.bump_epoch("web_mcp")
-            with self.service.lock:
-                for cid in self.public.oauth.linked():
-                    self.service.approvals.cancel(client_id=cid)
+            await asyncio.to_thread(self._reset_service_sessions, self.public)
         self.public = self.server = self.session = self.forwarder = None
         self.listener = self.task = self.monitor = None
 

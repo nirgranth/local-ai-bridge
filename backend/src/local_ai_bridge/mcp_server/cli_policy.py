@@ -405,8 +405,12 @@ def _is_blocked_ps_flag(token: str) -> bool:
     flag = token.translate(_UNICODE_DASH_TRANS).split(":", 1)[0]
     if flag in BLOCKED_PS_FLAGS:
         return True
-    # Block -ComputerName (abbreviated -comp* and alias -cn) on read-only cmdlets.
-    return (flag.startswith("-comp") and "-computername".startswith(flag)) or flag == "-cn"
+    # Block -ComputerName (-com* / -cn) and -CimSession (-ci*) on read-only cmdlets.
+    return (
+        (flag.startswith("-com") and "-computername".startswith(flag))
+        or (flag.startswith("-ci") and "-cimsession".startswith(flag))
+        or flag == "-cn"
+    )
 
 
 def is_read_only_command(command: str) -> bool:
@@ -423,6 +427,20 @@ def is_read_only_command(command: str) -> bool:
     if lowered[0] in READ_ONLY_CMDS:
         return True
     head = lowered[0].removesuffix(".exe")
+    if head == "systeminfo":
+        # Reject /s, -s, /u, /p etc. that connect to remote hosts; allow local output flags only.
+        i = 1
+        while i < len(lowered):
+            arg = lowered[i].translate(_UNICODE_DASH_TRANS)
+            if arg in ("/fo", "-fo"):
+                if i + 1 >= len(lowered) or lowered[i + 1] not in ("table", "list", "csv"):
+                    return False
+                i += 2
+            elif arg in ("/nh", "-nh"):
+                i += 1
+            else:
+                return False
+        return True
     if head in READ_ONLY_PROGRAMS:
         return True
     if head == "ipconfig":

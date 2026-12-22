@@ -408,7 +408,7 @@ def file_operation(
                 write_checked(handle, original)
                 raise
             return {"status": "updated"}
-        return command_result(action.command, original)
+        return UnlockedRead(lambda: command_result(action.command, original))
 
 
 def grep(root, files, query, data, row, excluded, limited, tiers: AccessTiers):
@@ -624,7 +624,7 @@ def execute(
                 )
             ):
                 return pending
-            return command_result("ver")
+            return UnlockedRead(lambda: command_result("ver"))
         prefix_parts = relative_parts(
             relative,
             excluded if tiers.full_pc else (excluded | {"appdata"}),

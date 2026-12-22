@@ -47,12 +47,21 @@ def test_read_only_cli_blocks_unc_and_sensitive_providers():
         r"Get-Item .,HKLM:\SOFTWARE",
         r"Get-ChildItem Microsoft.PowerShell.Security\Certificate::CurrentUser\My",
         "Get-Service -ComputerName remote-pc",
+        "Get-Service -com remote-pc",
+        "Get-Service -com:remote-pc",
         "Get-Process -comp remote-pc",
         "Get-Service -cn remote-pc",
+        "Get-NetIPAddress -CimSession remote-pc",
+        "Get-Disk -ci remote-pc",
+        "Get-Volume -cim:remote-pc",
+        "systeminfo /s remote-pc",
+        "systeminfo -s remote-pc",
     ):
         assert cli_policy.is_read_only_command(blocked) is False, blocked
     assert cli_policy.is_read_only_command("Get-Content Env:PSModulePath") is True
     assert cli_policy.is_read_only_command("Get-Content main.py") is True
+    assert cli_policy.is_read_only_command("systeminfo") is True
+    assert cli_policy.is_read_only_command("systeminfo /fo list /nh") is True
 
 
 def test_regex_validation_blocks_adjacent_and_wildcard_chain_redos():

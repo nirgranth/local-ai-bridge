@@ -147,14 +147,7 @@ class MCPService:
             mcp_sid = req.headers.get(MCP_SESSION_ID_HEADER)
             session_hint = getattr(req.state, "mcp_session_hint", None)
             session_exp = getattr(req.state, "mcp_session_exp", None)
-            with self.lock:
-                epoch = self.sharing_epochs.setdefault(surface, uuid4().hex)
-            if mcp_sid:
-                session_key = f"mcp:{mcp_sid}"
-            elif session_hint:
-                session_key = f"client:{client_id}:{surface}:{epoch}:{session_hint}"
-            else:
-                session_key = f"client:{client_id}:{surface}:{epoch}"
+            session_key = f"mcp:{mcp_sid}" if mcp_sid else ""
             return await to_thread.run_sync(
                 self._call,
                 client_id,
@@ -164,6 +157,7 @@ class MCPService:
                 bool(mcp_sid),
                 surface,
                 session_exp if not mcp_sid else None,
+                session_hint if not mcp_sid else None,
             )
 
     def bump_epoch(self, surface: str = "web_mcp"):
@@ -185,6 +179,10 @@ class MCPService:
                     or bool(old_suffix and sk.startswith("client:") and sk.endswith(old_suffix))
                 )
             )
+
+    def _clear_mcp_session(self, client_id: str, mcp_sid: str) -> None:
+        with self.lock:
+            self.approvals.clear_session(client_id, f"mcp:{mcp_sid}")
 
     def _prune_sessions(self) -> None:
         transport = getattr(self, "stateful_transport", None)
@@ -227,6 +225,7 @@ class MCPService:
         session_scoped: bool,
         surface: str = "default",
         session_exp: float | None = None,
+        session_hint: str | None = None,
     ):
         if client_id == "__lab_probe__":
             self.activity_log.write(
@@ -249,6 +248,12 @@ class MCPService:
             with connect(self.database) as db:
                 try:
                     with self.lock:
+                        if not session_key:
+                            epoch = self.sharing_epochs.setdefault(surface, uuid4().hex)
+                            if session_hint:
+                                session_key = f"client:{client_id}:{surface}:{epoch}:{session_hint}"
+                            else:
+                                session_key = f"client:{client_id}:{surface}:{epoch}"
                         args = TOOLS[name][0].model_validate(arguments)
                         if name in ("request_feature", "report_bug"):
                             kind = "feature" if name == "request_feature" else "bug"
@@ -451,8 +456,7 @@ class MCPService:
             await self.stateful_transport.handle_request(scope, receive, send)
             if scope["method"] == "DELETE":
                 self.session_owners.pop(mcp_sid, None)
-                with self.lock:
-                    self.approvals.clear_session(client_id, f"mcp:{mcp_sid}")
+                await to_thread.run_sync(self._clear_mcp_session, client_id, mcp_sid)
                 self.activity_log.write(
                     category="mcp",
                     event="mcp.session_close",
@@ -487,7 +491,7 @@ class MCPService:
             return {"type": "http.request", "body": raw, "more_body": False}
 
         if "initialize" in methods:
-            self._prune_sessions()
+            await to_thread.run_sync(self._prune_sessions)
 
             async def capture_session(message):
                 if message["type"] == "http.response.start":
