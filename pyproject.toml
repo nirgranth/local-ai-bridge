@@ -1,6 +1,6 @@
 [project]
 name = "local-ai-bridge"
-version = "0.1.4"
+version = "0.1.5"
 description = "Connect any web or desktop AI client (Gemini, Claude, ChatGPT, Perplexity, VS Code, or custom OAuth MCP clients) to your Windows PC over MCP with tiered file access, scoped CLI rules, active grants management, and optional persistent UAC admin commands."
 requires-python = ">=3.14"
 dependencies = [

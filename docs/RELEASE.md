@@ -2,13 +2,13 @@
 
 ## Run the portable EXE
 
-Double-click `Local AI Bridge_0.1.4_x64-portable.exe` from the `dist` folder of [your own build](#build-from-a-clean-checkout) on Windows x64 with WebView2 installed. No setup wizard, administrator privileges, separate Python installation or manual extraction are needed. The launcher expands the desktop and its Python service under the current user's temporary directory, waits for the app to exit, then removes that directory on normal shutdown. A forced exit may leave temporary files. Web MCP can use a user-managed proxy or the bundled ngrok SDK.
+Double-click `Local AI Bridge_0.1.5_x64-portable.exe` from the `dist` folder of [your own build](#build-from-a-clean-checkout) on Windows x64 with WebView2 installed. No setup wizard, administrator privileges, separate Python installation or manual extraction are needed. The launcher expands the desktop and its Python service under the current user's temporary directory, waits for the app to exit, then removes that directory on normal shutdown. A forced exit may leave temporary files. Web MCP can use a user-managed proxy or the bundled ngrok SDK.
 
 Portable and installed builds share the same local data and settings described below. Close one before opening the other. Replacing or deleting the portable EXE leaves saved accounts, keys and workspaces in the Windows profile. Moving the EXE to a different PC does not transfer the credentials. Use **Settings → Apps** separately if you previously installed Local AI Bridge and want to remove that installation.
 
 ## Install and operate
 
-Run `Local AI Bridge_0.1.4_x64-setup.exe` from the same `dist` folder on Windows 10 or 11. Built files are not stored in the repository. The service, Python runtime and Playwright driver ship with the desktop. Browser actions require an installed Chrome or Edge browser. [Tauri's Windows installer](https://v2.tauri.app/distribute/windows-installer/) can fetch Microsoft WebView2 if it is missing. A network connection may be necessary for that step.
+Run `Local AI Bridge_0.1.5_x64-setup.exe` from the same `dist` folder on Windows 10 or 11. Built files are not stored in the repository. The service, Python runtime and Playwright driver ship with the desktop. Browser actions require an installed Chrome or Edge browser. [Tauri's Windows installer](https://v2.tauri.app/distribute/windows-installer/) can fetch Microsoft WebView2 if it is missing. A network connection may be necessary for that step.
 
 1. Obtain the installer from a trusted build and compare its SHA-256 hash with the build output. The local development installer is unsigned.
 2. Run setup and choose either **Current user** or **All users** (`Program Files`; requires administrator approval). Close any existing Local AI Bridge desktop and CLI instances that share the same data folder first. Installing per-machine under `Program Files` enables the zero-UAC Scheduled Task mode in **Settings**.

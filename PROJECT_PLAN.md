@@ -1,6 +1,6 @@
 # Local AI Bridge · Project Plan & Status
 
-Version 0.1.4 (MCP-Only) · 19 December 2026 · Windows 10/11 x64
+Version 0.1.5 (MCP-Only) · 22 December 2026 · Windows 10/11 x64
 
 Update this status table and the [verification log](docs/IMPLEMENTATION.md) as work continues. [Setup and build instructions](README.md) are maintained separately.
 
