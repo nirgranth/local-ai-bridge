@@ -248,6 +248,14 @@ def allowed(row, name):
     if category == "write":
         return _has_write_scope(row)
     if row["read_only"]:
+        if not row.get("full_pc"):
+            return False
+        if category == "browser":
+            return True
+        if category == "command":
+            return row["normal_cli_tier"] == "read_only"
+        if category == "admin":
+            return row["admin_cli_tier"] == "read_only"
         return False
     if category == "command":
         return row["normal_cli_tier"] != "none"
@@ -313,6 +321,7 @@ def file_operation(
     require_review: bool,
     session_key: str,
     session_scoped: bool,
+    session_exp: float | None = None,
     allow_read_keys: bool = False,
     allow_write_keys: bool = False,
 ):
@@ -341,6 +350,7 @@ def file_operation(
                     category=category,
                     session_key=session_key,
                     session_scoped=session_scoped,
+                    session_exp=session_exp,
                 )
             ):
                 return pending
@@ -374,6 +384,7 @@ def file_operation(
                 category=category,
                 session_key=session_key,
                 session_scoped=session_scoped,
+                session_exp=session_exp,
             )
         ):
             return pending
@@ -433,6 +444,7 @@ def execute(
     *,
     session_key: str = "",
     session_scoped: bool = False,
+    session_exp: float | None = None,
     uac_mode: str = "portable",
     cli_rules: list[dict] | None = None,
 ):
@@ -508,7 +520,6 @@ def execute(
         not use_file
         and not is_file_write
         and tiers.full_pc
-        and not row["read_only"]
         and relative == "."
         and _has_read_scope(row)
         and (version_cmd or isinstance(args, (Shell, Admin, Browser)))
@@ -532,6 +543,7 @@ def execute(
                     category=category,
                     session_key=session_key,
                     session_scoped=session_scoped,
+                    session_exp=session_exp,
                 )
             ):
                 return pending
@@ -562,6 +574,8 @@ def execute(
 
             return run
         if name == "create_directory":
+            if target.exists():
+                raise FileExistsError
             if require_review and (
                 pending := approvals.require(
                     action,
@@ -569,6 +583,7 @@ def execute(
                     category=category,
                     session_key=session_key,
                     session_scoped=session_scoped,
+                    session_exp=session_exp,
                 )
             ):
                 return pending
@@ -583,6 +598,7 @@ def execute(
                 require_review=require_review,
                 session_key=session_key,
                 session_scoped=session_scoped,
+                session_exp=session_exp,
                 allow_read_keys=tiers.ssh_secrets in ("read", "read_write"),
                 allow_write_keys=tiers.ssh_secrets == "read_write",
             )
@@ -594,6 +610,7 @@ def execute(
                     category=category,
                     session_key=session_key,
                     session_scoped=session_scoped,
+                    session_exp=session_exp,
                 )
             ):
                 return pending

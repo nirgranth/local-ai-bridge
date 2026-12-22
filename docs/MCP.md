@@ -58,4 +58,5 @@ Standalone sensitive tiers (`ssh_secrets`, `browser_data`, `databases`) work on 
 - **`full`**: arbitrary PowerShell.
 - **UAC persistence modes:**
   - **Portable / Session mode**: spawns an elevated Named-Pipe helper once per Local AI Bridge launch via `ShellExecuteEx(runas)` (verifies connecting client PID matches Local AI Bridge's parent PID and auto-exits when Local AI Bridge exits).
+  - **Portable / Session mode**: spawns an elevated child helper via `ShellExecuteEx(..., "runas")` once per app launch and across reboots (works everywhere, prompts once per launch).
   - **Installed Service/Task mode**: registers a `Highest` Scheduled Task (`--admin-helper-task`) pointing to a non-user-writable, non-user-owned `Program Files` binary and verifies the connecting client PID and image path match that binary for zero UAC prompts across reboots (refused on portable/user-writable paths).

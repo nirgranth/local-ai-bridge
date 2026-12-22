@@ -1,9 +1,11 @@
 import contextlib
 import json
+import socket
 import subprocess
 import sys
 import threading
 import time
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -267,22 +269,59 @@ def read_only_shell(folder: Path, command: str) -> dict:
     return powershell(folder, with_windows_modules(command))
 
 
+def _is_global_ip_literal(host: str) -> bool | None:
+    try:
+        return ip_address(host.strip("[]")).is_global
+    except ValueError:
+        return None
+
+
 def origin(url):
     parts = urlsplit(url)
+    host = (parts.hostname or "").rstrip(".").casefold()
     if (
-        not parts.hostname
+        not host
         or parts.username is not None
         or "\\" in url
         or not url.isascii()
         or not url.isprintable()
         or " " in url
-        or (
-            parts.scheme != "https"
-            and not (parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1"))
-        )
     ):
         raise PermissionError
-    return (parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
+    is_loopback_http = parts.scheme == "http" and host in ("localhost", "127.0.0.1", "::1")
+    if parts.scheme != "https" and not is_loopback_http:
+        raise PermissionError
+    if parts.scheme == "https":
+        if host in ("localhost", "localhost.localdomain") or host.endswith(
+            (".localhost", ".local", ".internal")
+        ):
+            raise PermissionError
+        if _is_global_ip_literal(host) is False:
+            raise PermissionError
+    return (parts.scheme, host, parts.port or (443 if parts.scheme == "https" else 80))
+
+
+def _pin_public_host(scheme: str, host: str, port: int) -> list[str]:
+    if scheme != "https":
+        return []
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        raise PermissionError from None
+    resolved: list[str] = []
+    for info in infos:
+        addr = info[4][0].split("%", 1)[0]
+        if not ip_address(addr).is_global:
+            raise PermissionError
+        if addr not in resolved:
+            resolved.append(addr)
+    if not resolved:
+        raise PermissionError
+    if _is_global_ip_literal(host) is True:
+        return []
+    pinned = resolved[0]
+    mapped = f"[{pinned}]" if ":" in pinned else pinned
+    return [f"--host-resolver-rules=MAP {host} {mapped}"]
 
 
 def browse(url, steps):
@@ -291,6 +330,7 @@ def browse(url, steps):
     if shell.IsUserAnAdmin():
         raise PermissionError
     site = origin(url)
+    resolver_args = _pin_public_host(*site)
 
     def route(request):
         try:
@@ -301,7 +341,13 @@ def browse(url, steps):
         request.abort()
 
     with sync_playwright() as pw:
-        options = dict(headless=True, chromium_sandbox=True, env=clean_env(), timeout=12000)
+        options = dict(
+            headless=True,
+            chromium_sandbox=True,
+            env=clean_env(),
+            timeout=12000,
+            args=resolver_args,
+        )
         try:
             browser = pw.chromium.launch(channel="chrome", **options)
         except Error:

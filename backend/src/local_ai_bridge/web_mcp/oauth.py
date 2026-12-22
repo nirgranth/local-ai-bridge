@@ -157,6 +157,12 @@ class Issuer:
     def clear_probe(self) -> None:
         self.probe = None
 
+    def is_probe_token(self, token: str) -> bool:
+        if not token or not self.probe:
+            return False
+        probe_digest, probe_exp = self.probe
+        return probe_exp > time.time() and secrets.compare_digest(probe_digest, digest(token))
+
     def purge(self):
         now = time.time()
         self.pending = {k: v for k, v in self.pending.items() if v[0] > now}
@@ -282,18 +288,22 @@ class Issuer:
                 details={"client_ip": ip, "client_id": q.get("client_id"), "status": 400},
             )
             return Response("Unknown AI connection. Check the Client ID in Local AI Bridge.", 400)
-        if len(self.pending) >= 128:
+        ip_key = ip or ""
+        if ip_key and sum(1 for item in self.pending.values() if item[3] == ip_key) >= 16:
             self._log(
                 level="warning",
                 category="security",
                 event="oauth.pending_limit",
                 outcome="rejected",
-                message="Too many pending OAuth authorization requests",
+                message="Too many pending OAuth authorization requests from one client",
                 details={"client_ip": ip, "status": 429},
             )
             return Response(status_code=429)
+        if len(self.pending) >= 128:
+            oldest = min(self.pending.items(), key=lambda item: item[1][0])[0]
+            self.pending.pop(oldest, None)
         session = random_key()
-        self.pending[digest(session)] = (time.time() + 600, row[0], dict(q))
+        self.pending[digest(session)] = (time.time() + 600, row[0], dict(q), ip_key, 0)
         self._log(
             category="auth",
             event="oauth.authorize_form",
@@ -338,11 +348,15 @@ class Issuer:
                 details={"client_ip": ip, "status": 400},
             )
             return Response("Session expired. Start again from your AI client.", 400)
-        _, cid, q = pending
+        exp, cid, q, ip_key, attempts = pending
         pair = self.pairs.get(cid)
         if not pair or not secrets.compare_digest(
             pair[0], digest(str(form.get("pair", "")).strip())
         ):
+            if attempts + 1 >= 5:
+                self.pending.pop(session, None)
+            else:
+                self.pending[session] = (exp, cid, q, ip_key, attempts + 1)
             self._log(
                 level="warning",
                 category="auth",

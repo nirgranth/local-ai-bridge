@@ -3,6 +3,7 @@
 import asyncio
 import socket
 import time
+from collections import deque
 from contextlib import asynccontextmanager, nullcontext
 from ipaddress import IPv4Address
 from pathlib import Path
@@ -72,8 +73,8 @@ class Resource:
         self.key = load_pem_public_key(config.signing_public_key.read_bytes())
         if not isinstance(self.key, RSAPublicKey) or self.key.key_size < 2048:
             raise ValueError("Expected an RSA verification key with at least 2048 bits")
-        self.window = time.monotonic()
-        self.count = 0
+        self.recent_authorized: deque[float] = deque()
+        self.recent_unauthorized: deque[float] = deque()
 
     def _log(self, *, level="info", category="auth", event, outcome, message, details=None):
         self.service.activity_log.write(
@@ -87,16 +88,16 @@ class Resource:
             text_limit=UNTRUSTED_STR_LEN,
         )
 
-    def authenticate(self, headers, ip: str | None = None):
+    def _authenticate_claims(self, headers):
         values = headers.getlist("authorization")
         if len(values) != 1:
-            return None, "missing_or_duplicate_auth"
+            return None, "missing_or_duplicate_auth", None
         kind, _, token = values[0].partition(" ")
         if kind.lower() != "bearer" or len(token) > 8192 or not token:
-            return None, "bad_auth_scheme"
+            return None, "bad_auth_scheme", None
         try:
             if jwt.get_unverified_header(token).get("typ") not in ("at+jwt", "application/at+jwt"):
-                return None, "invalid_jwt_typ"
+                return None, "invalid_jwt_typ", None
             claims = jwt.decode(
                 token,
                 self.key,
@@ -109,11 +110,11 @@ class Resource:
                 },
             )
             if "mcp:tools" not in claims["scope"].split() or claims["exp"] - claims["iat"] > 3600:
-                return None, "invalid_scope_or_ttl"
+                return None, "invalid_scope_or_ttl", None
         except jwt.ExpiredSignatureError:
-            return None, "jwt_expired"
+            return None, "jwt_expired", None
         except jwt.InvalidTokenError, ValueError, TypeError, AttributeError, OverflowError:
-            return None, "jwt_invalid"
+            return None, "jwt_invalid", None
         for binding in self.config.bindings:
             if (binding.subject, binding.client_id) == (claims["sub"], claims["client_id"]):
                 cid = str(binding.mcp_client_id)
@@ -124,9 +125,13 @@ class Resource:
                         AND subject LIKE 'remote:%'""",
                         (cid,),
                     ).fetchone():
-                        return cid, "ok"
-                return None, "client_revoked"
-        return None, "unbound_identity"
+                        return cid, "ok", claims
+                return None, "client_revoked", None
+        return None, "unbound_identity", None
+
+    def authenticate(self, headers, ip: str | None = None):
+        cid, reason, _ = self._authenticate_claims(headers)
+        return cid, reason
 
     async def __call__(self, scope, receive, send):
         headers = Headers(scope=scope)
@@ -162,12 +167,15 @@ class Resource:
                 },
             )
             return await reply(403)
+        cid, reason, claims = (
+            self._authenticate_claims(headers) if path == "/mcp" else (None, None, None)
+        )
         if self.config.rate_limit > 0:
-            if time.monotonic() - self.window >= 60:
-                self.window = time.monotonic()
-                self.count = 0
-            self.count += 1
-            if self.count > self.config.rate_limit:
+            now = time.monotonic()
+            recent = self.recent_authorized if cid else self.recent_unauthorized
+            while recent and recent[0] <= now - 60:
+                recent.popleft()
+            if len(recent) >= self.config.rate_limit:
                 self._log(
                     level="warning",
                     category="security",
@@ -177,6 +185,7 @@ class Resource:
                     details={"client_ip": ip, "status": 429, "limit": self.config.rate_limit},
                 )
                 return await reply(429, **{"Retry-After": "60"})
+            recent.append(now)
         if path in (METADATA, METADATA.removesuffix("/mcp")) and method == "GET":
             self._log(
                 category="oauth",
@@ -202,7 +211,6 @@ class Resource:
                 details={"client_ip": ip, "path": path, "method": method, "status": 404},
             )
             return await reply(404)
-        cid, reason = self.authenticate(headers, ip)
         if not cid:
             self._log(
                 level="warning",
@@ -234,6 +242,9 @@ class Resource:
         state = scope.setdefault("state", {})
         state["mcp_client_id"] = cid
         state["mcp_surface"] = "remote"
+        if claims:
+            state["mcp_session_hint"] = f"jti:{claims['jti']}"
+            state["mcp_session_exp"] = int(claims["exp"])
         del MutableHeaders(scope=scope)["authorization"]
         try:
             data = bytearray()

@@ -1,5 +1,5 @@
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from .git_read import read_only_git_arguments
 
@@ -70,6 +70,19 @@ READ_ONLY_CMDS = {
 READ_ONLY_PROGRAMS = {"systeminfo", "whoami", "hostname", "findstr"}
 BLOCKED_METACHARS = ("\n", "\r", "\0", ";", "|", "&", "`", "$", ">", "<", "(", ")", "{", "}")
 BLOCKED_PS_FLAGS = {"-command", "-c", "-encodedcommand", "-enc", "-executionpolicy"}
+BLOCKED_PS_PROVIDERS = (
+    "cert:",
+    "hklm:",
+    "hkcu:",
+    "hkcr:",
+    "hku:",
+    "hkcc:",
+    "registry::",
+    "wsman:",
+    "function:",
+    "variable:",
+    "alias:",
+)
 
 
 def _parse_repeat_max(pattern: str, pos: int) -> tuple[bool, int] | None:
@@ -99,33 +112,70 @@ def _parse_repeat_max(pattern: str, pos: int) -> tuple[bool, int] | None:
 
 
 def _has_unsafe_quantifier(pattern: str) -> bool:
-    # Track [has_inner_quantifier, has_alternation, has_backref] per active group.
-    stack: list[list[bool]] = [[False, False, False]]
-    in_class = False
+    # Track [has_inner_quantifier, has_alternation, has_backref, is_isolated, wildcard_unbounded]
+    stack: list[list[Any]] = [[False, False, False, False, 0]]
+    prev_quant_atom: str | None = None
     i = 0
     n = len(pattern)
     while i < n:
         ch = pattern[i]
         if ch == "\\":
-            if i + 1 < n and pattern[i + 1].isdigit() and pattern[i + 1] != "0":
+            atom = pattern[i : i + 2]
+            if len(atom) == 2 and atom[1].isdigit() and atom[1] != "0":
                 stack[-1][2] = True
             i += 2
-            continue
-        if in_class:
-            if ch == "]":
-                in_class = False
-            i += 1
+            q = _parse_repeat_max(pattern, i)
+            if q is not None:
+                repeats_gt_1, end_pos = q
+                if (
+                    repeats_gt_1
+                    and prev_quant_atom is not None
+                    and (prev_quant_atom == atom or prev_quant_atom == ".")
+                ):
+                    return True
+                prev_quant_atom = atom if repeats_gt_1 else None
+                stack[-1][0] = True
+                i = end_pos
+                if i < n and pattern[i] in ("?", "+"):
+                    i += 1
+            else:
+                prev_quant_atom = None
             continue
         if ch == "[":
-            in_class = True
+            start = i
             i += 1
             if i < n and pattern[i] == "^":
                 i += 1
             if i < n and pattern[i] == "]":
                 i += 1
+            while i < n and pattern[i] != "]":
+                if pattern[i] == "\\" and i + 1 < n:
+                    i += 2
+                else:
+                    i += 1
+            if i < n:
+                i += 1
+            atom = pattern[start:i]
+            q = _parse_repeat_max(pattern, i)
+            if q is not None:
+                repeats_gt_1, end_pos = q
+                if (
+                    repeats_gt_1
+                    and prev_quant_atom is not None
+                    and (prev_quant_atom == atom or prev_quant_atom == ".")
+                ):
+                    return True
+                prev_quant_atom = atom if repeats_gt_1 else None
+                stack[-1][0] = True
+                i = end_pos
+                if i < n and pattern[i] in ("?", "+"):
+                    i += 1
+            else:
+                prev_quant_atom = None
             continue
         if ch == "(":
-            stack.append([False, False, False])
+            prev_quant_atom = None
+            isolated = False
             i += 1
             if i < n and pattern[i] == "?":
                 i += 1
@@ -135,24 +185,32 @@ def _has_unsafe_quantifier(pattern: str) -> bool:
                 if i < n and pattern[i] == "P":
                     i += 1
                     if i < n and pattern[i] == "=":
-                        stack[-1][2] = True
+                        stack.append([False, False, True, False, 0])
                         end = pattern.find(")", i + 1)
                         if end != -1:
                             i = end
                             continue
                     elif i < n and pattern[i] == "<":
+                        stack.append([False, False, False, False, 0])
                         end = pattern.find(">", i + 1)
                         if end != -1:
                             i = end + 1
                             continue
+                    else:
+                        stack.append([False, False, False, False, 0])
                 elif i < n and pattern[i] == "<" and i + 1 < n and pattern[i + 1] in ("=", "!"):
+                    isolated = True
+                    stack.append([False, False, False, isolated, 0])
                     i += 2
                     continue
                 elif i < n and pattern[i] in (":", "=", "!", ">"):
+                    isolated = pattern[i] in ("=", "!", ">")
+                    stack.append([False, False, False, isolated, 0])
                     i += 1
                     continue
                 else:
                     # Inline flags such as (?i) or (?imsx-u:...)
+                    stack.append([False, False, False, False, 0])
                     negated = False
                     while i < n and pattern[i] in "aiLmsux-":
                         if pattern[i] == "-":
@@ -163,6 +221,8 @@ def _has_unsafe_quantifier(pattern: str) -> bool:
                         i += 1
                     if i < n and pattern[i] == ":":
                         i += 1
+            else:
+                stack.append([False, False, False, False, 0])
             continue
         if ch == ")":
             if len(stack) > 1:
@@ -172,30 +232,53 @@ def _has_unsafe_quantifier(pattern: str) -> bool:
                     repeats_gt_1, end_pos = q
                     if repeats_gt_1 and (child[0] or child[1] or child[2]):
                         return True
+                    prev_quant_atom = "()" if repeats_gt_1 else None
                     stack[-1][0] |= child[0] or True
                     i = end_pos
                     if i < n and pattern[i] in ("?", "+"):
                         i += 1
                 else:
+                    prev_quant_atom = None
                     stack[-1][0] |= child[0]
                     i += 1
                 stack[-1][1] |= child[1]
                 stack[-1][2] |= child[2]
+                if not child[3]:
+                    stack[-1][4] += child[4]
+                    if not stack[-1][3] and stack[-1][4] >= 3:
+                        return True
                 continue
+            prev_quant_atom = None
             i += 1
             continue
         if ch == "|":
             stack[-1][1] = True
+            stack[-1][4] = 0
+            prev_quant_atom = None
             i += 1
             continue
+        atom = ch
+        i += 1
         q = _parse_repeat_max(pattern, i)
         if q is not None:
+            repeats_gt_1, end_pos = q
+            if (
+                repeats_gt_1
+                and prev_quant_atom is not None
+                and (prev_quant_atom == atom or prev_quant_atom == "." or atom == ".")
+            ):
+                return True
+            if repeats_gt_1 and atom == "." and not stack[-1][3]:
+                stack[-1][4] += 1
+                if stack[-1][4] >= 3:
+                    return True
+            prev_quant_atom = atom if repeats_gt_1 else None
             stack[-1][0] = True
-            i = q[1]
+            i = end_pos
             if i < n and pattern[i] in ("?", "+"):
                 i += 1
-            continue
-        i += 1
+        else:
+            prev_quant_atom = None
     return False
 
 
@@ -296,6 +379,16 @@ def read_only_git(command: str) -> list[str] | None:
     return read_only_git_arguments(tokens[1:])
 
 
+def _has_unsafe_read_only_target(token: str) -> bool:
+    # Block UNC/network paths (outbound SMB NetNTLM auth) and sensitive PS providers.
+    normalized = token.replace("/", "\\")
+    if normalized.startswith("\\\\") or "::\\\\" in normalized or "://" in token:
+        return True
+    return normalized.startswith(BLOCKED_PS_PROVIDERS) or any(
+        f"::{p}" in normalized for p in BLOCKED_PS_PROVIDERS
+    )
+
+
 def is_read_only_command(command: str) -> bool:
     tokens = _read_only_tokens(command)
     if not tokens:
@@ -304,6 +397,8 @@ def is_read_only_command(command: str) -> bool:
         return read_only_git(command) is not None
     lowered = [_normalize_token(tok) for tok in tokens]
     if any(tok in BLOCKED_PS_FLAGS for tok in lowered[1:]):
+        return False
+    if any(_has_unsafe_read_only_target(tok) for tok in lowered[1:]):
         return False
     if lowered[0] in READ_ONLY_CMDS:
         return True

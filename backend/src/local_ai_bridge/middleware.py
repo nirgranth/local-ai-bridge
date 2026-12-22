@@ -109,7 +109,16 @@ class LocalGuard:
             return await reject(429, "Too many requests", **{"Retry-After": retry})
         recent.append(now)
         if scope["type"] == "websocket":
-            return await self.app(scope, receive, send)
+            log_event(
+                level="warning",
+                category="security",
+                event="management.websocket_rejected",
+                outcome="rejected",
+                message=f"Rejected WebSocket upgrade on management {path}",
+                details={"status": 403},
+            )
+            await send({"type": "websocket.close", "code": 1008})
+            return
 
         if "origin" in headers:
             log_event(

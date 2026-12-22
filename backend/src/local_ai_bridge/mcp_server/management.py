@@ -669,7 +669,10 @@ def management(database, lock, approvals, activity_log=None):
                 raise
             if choice == "session":
                 approvals.grant_session(
-                    ticket.action.client_id, ticket.session_key, ticket.category
+                    ticket.action.client_id,
+                    ticket.session_key,
+                    ticket.category,
+                    expires_at=ticket.session_exp,
                 )
             if choice in ("session", "forever"):
                 approvals.tickets.pop(str(ticket_id), None)

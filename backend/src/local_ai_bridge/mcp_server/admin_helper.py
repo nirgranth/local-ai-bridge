@@ -37,6 +37,7 @@ PIPE_NAME_RE = re.compile(r"^\\\\\.\\pipe\\lab-admin-[0-9a-f]{32}$")
 USER_SID_RE = re.compile(r"^S-1-(?:5-21|12-1)-(?:\d+-){3}\d+$")
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 MAX_STREAM = 32768
+FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 FILE_WRITE_DATA = 0x0002
 FILE_APPEND_DATA = 0x0004
 FILE_DELETE_CHILD = 0x0040
@@ -231,14 +232,14 @@ def _process_image_path(pid: int) -> Path:
         handle.Close()
 
 
-def _non_admin_writable(target: Path, stop_at: Path | None = None) -> bool:
+def _non_admin_writable(target: Path, stop_at: Path | None = None, *, extra_user_sid=None) -> bool:
     untrusted_sids = [
         win32security.CreateWellKnownSid(win32security.WinWorldSid),
         win32security.CreateWellKnownSid(win32security.WinBuiltinUsersSid),
         win32security.CreateWellKnownSid(win32security.WinAuthenticatedUserSid),
     ]
-    user_sid = _current_user_sid() if not shell.IsUserAnAdmin() else None
-    if user_sid is not None:
+    user_sid = extra_user_sid or (_current_user_sid() if not shell.IsUserAnAdmin() else None)
+    if user_sid is not None and user_sid not in untrusted_sids:
         untrusted_sids.append(user_sid)
     paths: list[Path] = []
     current = target
@@ -296,7 +297,12 @@ def task_eligibility() -> tuple[bool, Path, str | None]:
             "Install Local AI Bridge under Program Files or use Portable / Session mode.",
         )
     try:
-        if _non_admin_writable(exe, matched_root):
+        user_sid = _current_user_sid()
+        internal_dir = exe.parent / "_internal"
+        if _non_admin_writable(exe, matched_root, extra_user_sid=user_sid) or (
+            internal_dir.is_dir()
+            and _non_admin_writable(internal_dir, matched_root, extra_user_sid=user_sid)
+        ):
             return (
                 False,
                 exe,
@@ -683,10 +689,15 @@ def serve_handoff(data_dir: Path, trusted_exe: Path | None = None) -> int:
 
     threading.Thread(target=watch_parent, daemon=True).start()
     sa = _pipe_security_attributes()
+    first_instance = True
     while not stop.is_set():
+        open_mode = win32pipe.PIPE_ACCESS_DUPLEX | win32file.FILE_FLAG_OVERLAPPED
+        if first_instance:
+            open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE
+            first_instance = False
         pipe = win32pipe.CreateNamedPipe(
             pipe_name,
-            win32pipe.PIPE_ACCESS_DUPLEX | win32file.FILE_FLAG_OVERLAPPED,
+            open_mode,
             win32pipe.PIPE_TYPE_BYTE
             | win32pipe.PIPE_READMODE_BYTE
             | win32pipe.PIPE_WAIT
@@ -756,12 +767,17 @@ def serve_handoff(data_dir: Path, trusted_exe: Path | None = None) -> int:
                     reply = {"ok": True}
                     stop.set()
                 elif req.get("action") == "exec":
-                    reply = run_powershell_process(
-                        Path(req["cwd"]),
-                        req["command"],
-                        timeout=int(req.get("timeout", 60)),
-                        allow_admin=True,
-                    )
+                    cwd_path = Path(req["cwd"])
+                    if str(cwd_path).startswith("\\\\") or not cwd_path.is_dir():
+                        reply = {"error": "Invalid working directory"}
+                    else:
+                        timeout_sec = max(1, min(300, int(req.get("timeout", 60))))
+                        reply = run_powershell_process(
+                            cwd_path,
+                            req["command"],
+                            timeout=timeout_sec,
+                            allow_admin=True,
+                        )
                 else:
                     reply = {"error": "Unknown action"}
             except Exception as exc:

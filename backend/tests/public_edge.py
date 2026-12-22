@@ -123,6 +123,7 @@ class PublicEdge:
         return httpx.Client(
             base_url=f"http://{LOCALHOST}:{self.upstream_port}",
             trust_env=False,
+            timeout=30,
             headers={
                 "Host": self.host,
                 "X-Forwarded-Proto": "https",
@@ -144,7 +145,7 @@ class PublicEdge:
                     if name.lower() not in ("connection", "x-forwarded-proto")
                     and not (edge.strip_authorization and name.lower() == "authorization")
                 }
-                upstream = HTTPConnection(LOCALHOST, edge.upstream_port, timeout=10)
+                upstream = HTTPConnection(LOCALHOST, edge.upstream_port, timeout=30)
                 try:
                     upstream.request(
                         self.command,

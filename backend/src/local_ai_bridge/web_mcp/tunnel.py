@@ -5,6 +5,7 @@ import json
 import re
 import socket
 import time
+from collections import deque
 from contextlib import suppress
 
 import ngrok
@@ -41,8 +42,8 @@ class Public:
         self.oauth = Issuer(origin, service, base_path, extra_callbacks=redirect_uris)
         self.external = external
         self.rate_limit = rate_limit
-        self.window = time.monotonic()
-        self.count = 0
+        self.recent_authorized: deque[float] = deque()
+        self.recent_unauthorized: deque[float] = deque()
 
     def _log(
         self,
@@ -126,21 +127,8 @@ class Public:
                 },
             )
             return await reject(403)
-        if self.rate_limit > 0 and auth.probe is None:
-            if time.monotonic() - self.window >= 60:
-                self.count = 0
-                self.window = time.monotonic()
-            self.count += 1
-            if self.count > self.rate_limit:
-                self._log(
-                    level="warning",
-                    category="security",
-                    event="tunnel.rate_limited",
-                    outcome="rejected",
-                    message=f"Rate limit exceeded ({self.rate_limit}/min) on {method} {path}",
-                    details={**base_details, "status": 429, "limit": self.rate_limit},
-                )
-                return await reject(429, **{"Retry-After": "60"})
+        token = None
+        token_value = ""
         if path == mcp_path:
             values = headers.getlist("authorization")
             if "origin" in headers:
@@ -153,8 +141,30 @@ class Public:
                     details={**base_details, "status": 403, "origin": headers.get("origin")},
                 )
                 return await reject(403)
-            kind, _, value = values[0].partition(" ") if len(values) == 1 else ("", "", "")
-            token = await auth.load_access_token(value) if kind.lower() == "bearer" else None
+            kind, _, token_value = values[0].partition(" ") if len(values) == 1 else ("", "", "")
+            token = await auth.load_access_token(token_value) if kind.lower() == "bearer" else None
+        is_probe_request = (
+            auth.is_probe_token(token_value)
+            if path == mcp_path
+            else (auth.probe is not None and method in ("GET", "POST", "DELETE"))
+        )
+        if self.rate_limit > 0 and not is_probe_request:
+            now = time.monotonic()
+            recent = self.recent_authorized if token else self.recent_unauthorized
+            while recent and recent[0] <= now - 60:
+                recent.popleft()
+            if len(recent) >= self.rate_limit:
+                self._log(
+                    level="warning",
+                    category="security",
+                    event="tunnel.rate_limited",
+                    outcome="rejected",
+                    message=f"Rate limit exceeded ({self.rate_limit}/min) on {method} {path}",
+                    details={**base_details, "status": 429, "limit": self.rate_limit},
+                )
+                return await reject(429, **{"Retry-After": "60"})
+            recent.append(now)
+        if path == mcp_path:
             if not token:
                 auth_desc = describe_auth_header(headers)
                 reason = (
@@ -295,7 +305,7 @@ class Public:
             )
             return await reject(403)
         if path == mcp_path:
-            if not await auth.load_access_token(value):
+            if not await auth.load_access_token(token_value):
                 self._log(
                     level="warning",
                     category="auth",

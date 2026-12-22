@@ -158,7 +158,7 @@ export function Permissions({workspaces, ids, setIds, draft, setDraft}: {
         <CliTierSelect label="Elevated Admin UAC CLI tier" value={draft.admin_cli_tier} onChange={v => set("admin_cli_tier", v)}/>
         {draft.admin_cli_tier !== "none" && <ModeSelect label="Admin CLI approval" value={draft.admin_mode} onChange={v => set("admin_mode", v)}/>}
       </div>
-      <p>Read-only inspection runs a fixed list of commands that neither change files nor start other programs. Git is limited to history commands such as <code>git log</code> and <code>git show</code>. <code>git status</code> is left out because a repository's own settings can make it run programs.</p>
+      <p>Read-only inspection runs a fixed list of commands that neither change files nor start other programs. Git is limited to history commands such as <code>git log</code> and <code>git show</code>. <code>git status</code> is left out because a repository's own settings can make it run programs. Note that PowerShell inspection cmdlets (such as <code>Get-Content</code> and <code>dir</code>) run with your Windows permissions and can read files outside workspaces unless the CLI tier is <code>None</code> or <code>Scoped</code>.</p>
     </fieldset>
 
     <details open={draft.normal_cli_tier === "scoped" || draft.admin_cli_tier === "scoped"}>

@@ -145,11 +145,25 @@ class MCPService:
             client_id = req.state.mcp_client_id
             surface = getattr(req.state, "mcp_surface", "default")
             mcp_sid = req.headers.get(MCP_SESSION_ID_HEADER)
+            session_hint = getattr(req.state, "mcp_session_hint", None)
+            session_exp = getattr(req.state, "mcp_session_exp", None)
             with self.lock:
                 epoch = self.sharing_epochs.setdefault(surface, uuid4().hex)
-            session_key = f"mcp:{mcp_sid}" if mcp_sid else f"client:{client_id}:{surface}:{epoch}"
+            if mcp_sid:
+                session_key = f"mcp:{mcp_sid}"
+            elif session_hint:
+                session_key = f"client:{client_id}:{surface}:{epoch}:{session_hint}"
+            else:
+                session_key = f"client:{client_id}:{surface}:{epoch}"
             return await to_thread.run_sync(
-                self._call, client_id, name, arguments, session_key, bool(mcp_sid), surface
+                self._call,
+                client_id,
+                name,
+                arguments,
+                session_key,
+                bool(mcp_sid),
+                surface,
+                session_exp if not mcp_sid else None,
             )
 
     def bump_epoch(self, surface: str = "web_mcp"):
@@ -198,6 +212,7 @@ class MCPService:
         session_key: str,
         session_scoped: bool,
         surface: str = "default",
+        session_exp: float | None = None,
     ):
         if client_id == "__lab_probe__":
             self.activity_log.write(
@@ -247,6 +262,7 @@ class MCPService:
                                 args,
                                 session_key=session_key,
                                 session_scoped=session_scoped,
+                                session_exp=session_exp,
                                 uac_mode=uac_mode,
                                 cli_rules=cli_rules,
                             )

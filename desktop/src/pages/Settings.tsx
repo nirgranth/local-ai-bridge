@@ -70,16 +70,16 @@ export function Settings({host, status, offline}: {host: Host; status?: Status; 
           </div>
         </article>
         <article>
-          <fieldset><legend>UAC persistence mode</legend>
+          <fieldset><legend>UAC interruption mode</legend>
             <label className="check">
               <input type="radio" name="uac_mode" checked={uac.mode === "portable"}
                 onChange={() => run(() => request("system/uac", "PUT", {mode: "portable"}), "Switched to Portable / Session UAC mode.")}/>
-              Portable / Session mode — spawns elevated helper once per app launch (works everywhere)
+              Portable / Session mode — prompts once per app launch and across reboots (works everywhere)
             </label>
             <label className="check">
               <input type="radio" name="uac_mode" checked={uac.mode === "task"} disabled={!uac.task_eligible || !uac.task_registered}
                 onChange={() => run(() => request("system/uac", "PUT", {mode: "task"}), "Switched to Installed Scheduled Task mode.")}/>
-              Installed Service/Task mode — 0 UAC prompts across reboots (Program Files install only)
+              Installed Service/Task mode — 0 UAC prompts across reboots (Program Files install only; trusts the installed service under your Windows account)
             </label>
           </fieldset>
           <div className="split">

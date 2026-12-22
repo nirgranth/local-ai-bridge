@@ -165,13 +165,21 @@ class ActivityLog:
             if size <= self.max_bytes:
                 return
             keep = max(1, self.max_bytes // 2)
-            with self.path.open("rb") as handle:
-                handle.seek(max(0, size - keep))
-                tail = handle.read()
-            newline = tail.find(b"\n")
-            trimmed = tail[newline + 1 :] if newline != -1 else b""
+            start_offset = max(0, size - keep)
             tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-            tmp.write_bytes(trimmed)
+            with self.path.open("rb") as handle:
+                handle.seek(start_offset)
+                found_nl = False
+                with tmp.open("wb") as out:
+                    while chunk := handle.read(65536):
+                        if not found_nl:
+                            nl = chunk.find(b"\n")
+                            if nl == -1:
+                                continue
+                            found_nl = True
+                            chunk = chunk[nl + 1 :]
+                        if chunk:
+                            out.write(chunk)
             tmp.replace(self.path)
             self.last_error = None
         except OSError as exc:
@@ -265,6 +273,8 @@ class ActivityLog:
         matched: deque[dict[str, Any]] = deque(maxlen=safe_offset + safe_limit)
         total_lines = 0
         filtered_total = 0
+        has_filters = bool(category or level or outcome or needle)
+        raw_kept: deque[bytes] = deque(maxlen=safe_offset + safe_limit)
         with self.lock:
             max_bytes = self.max_bytes
             write_error = self.last_error
@@ -286,6 +296,9 @@ class ActivityLog:
                         if not raw_line.strip():
                             continue
                         total_lines += 1
+                        if not has_filters:
+                            raw_kept.append(raw_line)
+                            continue
                         line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
                         item = _parse_entry(line)
                         if category and item.get("category") != category:
@@ -310,6 +323,11 @@ class ActivityLog:
                     "filtered_total": 0,
                     "entries": [],
                 }
+        if not has_filters:
+            filtered_total = total_lines
+            for raw_line in raw_kept:
+                line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+                matched.append(_parse_entry(line))
         entries = list(reversed(matched))[safe_offset : safe_offset + safe_limit]
         return {
             "path": str(self.path),
