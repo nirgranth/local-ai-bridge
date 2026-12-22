@@ -191,11 +191,20 @@ class MCPService:
         live = getattr(transport, "_server_instances", None) if transport else None
         return frozenset(live) if isinstance(live, dict) else None
 
-    def _prune_sessions(self, live_sids: frozenset[str] | None) -> None:
-        if live_sids is None:
+    def _prune_candidates(self) -> tuple[frozenset[str], frozenset[str]] | None:
+        with self._session_lock:
+            known_sids = frozenset(self.session_owners)
+        live_sids = self._live_session_ids()
+        if live_sids is None or not known_sids:
+            return None
+        return known_sids, live_sids
+
+    def _prune_sessions(self, known_sids: frozenset[str], live_sids: frozenset[str]) -> None:
+        stale_candidates = known_sids - live_sids
+        if not stale_candidates:
             return
         with self._session_lock:
-            stale = [sid for sid in self.session_owners if sid not in live_sids]
+            stale = [sid for sid in stale_candidates if sid in self.session_owners]
             for sid in stale:
                 self.session_owners.pop(sid, None)
         if not stale:
@@ -501,9 +510,9 @@ class MCPService:
             return {"type": "http.request", "body": raw, "more_body": False}
 
         if "initialize" in methods:
-            live_sids = self._live_session_ids()
-            if live_sids is not None:
-                await to_thread.run_sync(self._prune_sessions, live_sids)
+            snapshot = self._prune_candidates()
+            if snapshot is not None and (snapshot[0] - snapshot[1]):
+                await to_thread.run_sync(self._prune_sessions, *snapshot)
 
             async def capture_session(message):
                 if message["type"] == "http.response.start":

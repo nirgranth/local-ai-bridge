@@ -55,6 +55,10 @@ def test_read_only_cli_blocks_unc_and_sensitive_providers():
         "Get-Process -comp remote-pc",
         "Get-Service -cn remote-pc",
         "Get-NetIPAddress -CimSession remote-pc",
+        "Get-NetAdapter -s remote-pc",
+        "Get-NetAdapter -se:remote-pc",
+        "Get-Volume -se remote-pc",
+        "Get-Disk -ses remote-pc",
         "Get-Disk -ci remote-pc",
         "Get-Volume -cim:remote-pc",
         "systeminfo /s remote-pc",
@@ -63,6 +67,7 @@ def test_read_only_cli_blocks_unc_and_sensitive_providers():
         assert cli_policy.is_read_only_command(blocked) is False, blocked
     assert cli_policy.is_read_only_command("Get-Content Env:PSModulePath") is True
     assert cli_policy.is_read_only_command("Get-Content main.py") is True
+    assert cli_policy.is_read_only_command("Get-ChildItem -s") is True
     assert cli_policy.is_read_only_command("systeminfo") is True
     assert cli_policy.is_read_only_command("systeminfo /fo list /nh") is True
 
@@ -413,8 +418,16 @@ def test_prune_sessions_removes_reaped_mcp_sessions(admin):
     service = admin.app.state.web_mcp.service
     with service._session_lock:
         service.session_owners["dead-sid"] = ("c1", "web_mcp")
+    snapshot = service._prune_candidates()
+    assert snapshot is not None
+    # Simulate a new session opening concurrently after the snapshot was taken.
+    with service._session_lock:
+        service.session_owners["new-sid"] = ("c1", "web_mcp")
     service.approvals.grant_session("c1", "mcp:dead-sid", "write")
-    service._prune_sessions(service._live_session_ids())
+    service.approvals.grant_session("c1", "mcp:new-sid", "write")
+    service._prune_sessions(*snapshot)
     with service._session_lock:
         assert "dead-sid" not in service.session_owners
+        assert "new-sid" in service.session_owners
     assert not service.approvals.has_session_grant("c1", "mcp:dead-sid", "write")
+    assert service.approvals.has_session_grant("c1", "mcp:new-sid", "write")

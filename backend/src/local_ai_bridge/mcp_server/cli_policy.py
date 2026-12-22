@@ -68,6 +68,7 @@ READ_ONLY_CMDS = {
     "where.exe",
 }
 READ_ONLY_PROGRAMS = {"systeminfo", "whoami", "hostname", "findstr"}
+CIM_READ_ONLY_CMDS = {"get-volume", "get-disk", "get-netipaddress", "get-netadapter"}
 BLOCKED_METACHARS = ("\n", "\r", "\0", ";", "|", "&", "`", "$", ">", "<", "(", ")", "{", "}")
 BLOCKED_PS_FLAGS = {"-command", "-c", "-encodedcommand", "-enc", "-executionpolicy"}
 BLOCKED_PS_PROVIDERS = (
@@ -401,16 +402,19 @@ def _has_unsafe_read_only_target(token: str) -> bool:
     return False
 
 
-def _is_blocked_ps_flag(token: str) -> bool:
+def _is_blocked_ps_flag(token: str, *, head: str = "") -> bool:
     flag = token.translate(_UNICODE_DASH_TRANS).split(":", 1)[0]
     if flag in BLOCKED_PS_FLAGS:
         return True
-    # Block -ComputerName (-co* / -cn) and -CimSession (-ci*) on read-only cmdlets.
-    return (
+    # Block -ComputerName (-co* / -cn), -CimSession (-ci*), and its -Session alias (-se* / -s).
+    if (
         (flag.startswith("-co") and "-computername".startswith(flag))
         or (flag.startswith("-ci") and "-cimsession".startswith(flag))
+        or (flag.startswith("-se") and "-session".startswith(flag))
         or flag == "-cn"
-    )
+    ):
+        return True
+    return head in CIM_READ_ONLY_CMDS and flag == "-s"
 
 
 def is_read_only_command(command: str) -> bool:
@@ -420,7 +424,7 @@ def is_read_only_command(command: str) -> bool:
     if tokens[0].casefold() in ("git", "git.exe"):
         return read_only_git(command) is not None
     lowered = [_normalize_token(tok) for tok in tokens]
-    if any(_is_blocked_ps_flag(tok) for tok in lowered[1:]):
+    if any(_is_blocked_ps_flag(tok, head=lowered[0]) for tok in lowered[1:]):
         return False
     if any(_has_unsafe_read_only_target(tok) for tok in lowered[1:]):
         return False
