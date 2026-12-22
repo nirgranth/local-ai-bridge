@@ -58,7 +58,6 @@ READ_ONLY_CMDS = {
     "get-host",
     "write-output",
     "echo",
-    "get-command",
     "get-volume",
     "get-disk",
     "get-netipaddress",

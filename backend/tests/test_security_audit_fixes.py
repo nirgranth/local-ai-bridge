@@ -63,6 +63,10 @@ def test_read_only_cli_blocks_unc_and_sensitive_providers():
         "Get-Volume -cim:remote-pc",
         "systeminfo /s remote-pc",
         "systeminfo -s remote-pc",
+        r"Get-Command .\evil.ps1 -Syntax",
+        r"Get-Command .\evil.ps1 -ShowCommandInfo",
+        r"Get-Command .\evil.ps1 -ArgumentList a",
+        "Get-Command -Module NetTCPIP",
     ):
         assert cli_policy.is_read_only_command(blocked) is False, blocked
     assert cli_policy.is_read_only_command("Get-Content Env:PSModulePath") is True
