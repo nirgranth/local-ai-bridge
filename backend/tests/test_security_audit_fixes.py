@@ -40,6 +40,15 @@ def test_read_only_cli_blocks_unc_and_sensitive_providers():
         r"Get-Content Function:\prompt",
         r"Get-Content Variable:\PWD",
         "Get-Content https://attacker.example/file",
+        r"Get-Content -Path:\\attacker.example\share\secret.txt",
+        r"Get-Content -LiteralPath:HKLM:\SOFTWARE",
+        "Get-ChildItem \u2013Path:Cert:\\LocalMachine\\My",
+        r"Get-ChildItem .,\\attacker.example\share",
+        r"Get-Item .,HKLM:\SOFTWARE",
+        r"Get-ChildItem Microsoft.PowerShell.Security\Certificate::CurrentUser\My",
+        "Get-Service -ComputerName remote-pc",
+        "Get-Process -comp remote-pc",
+        "Get-Service -cn remote-pc",
     ):
         assert cli_policy.is_read_only_command(blocked) is False, blocked
     assert cli_policy.is_read_only_command("Get-Content Env:PSModulePath") is True
@@ -72,6 +81,7 @@ def test_browser_origin_and_dns_pinning_block_ssrf_and_rebinding(monkeypatch):
         "https://localhost/admin",
         "https://printer.local/",
         "https://metadata.internal/",
+        "https://example.org./docs",
     ):
         with pytest.raises(PermissionError):
             desktop.origin(bad_url)
@@ -91,7 +101,10 @@ def test_browser_origin_and_dns_pinning_block_ssrf_and_rebinding(monkeypatch):
 
     monkeypatch.setattr(socket, "getaddrinfo", fake_public_dns)
     assert desktop._pin_public_host("https", "example.org", 443) == [
-        "--host-resolver-rules=MAP example.org 93.184.216.34"
+        "--host-resolver-rules=MAP example.org 93.184.216.34,MAP * ~NOTFOUND"
+    ]
+    assert desktop._pin_public_host("https", "93.184.216.34", 443) == [
+        "--host-resolver-rules=MAP * ~NOTFOUND"
     ]
 
 
@@ -109,6 +122,15 @@ def test_public_tunnel_separates_auth_and_unauth_rate_limits(admin, tmp_path, pu
         for _ in range(10):
             http.get("/nonexistent")
         assert http.get("/nonexistent").status_code == 429
+
+        # Even while probe is active, non-metadata endpoints stay rate-limited.
+        public = admin.app.state.web_mcp.public
+        public.oauth.start_probe()
+        try:
+            assert http.get("/nonexistent").status_code == 429
+            assert http.get("/.well-known/oauth-protected-resource/mcp").status_code == 200
+        finally:
+            public.oauth.clear_probe()
 
         res = http.post(
             "/mcp",
@@ -133,6 +155,10 @@ def test_oauth_pending_ip_cap_and_consent_lockout(admin, tmp_path, public_edge):
         "resource": ORIGIN + "/mcp",
     }
     with share(admin, public_edge) as http:
+        # Repeated /authorize requests from the loopback proxy IP never lock out new users.
+        for _ in range(20):
+            assert http.get("/authorize", params=params).status_code == 200
+
         page = http.get("/authorize", params=params)
         assert page.status_code == 200
         cookie = page.headers["set-cookie"].split(";")[0]
@@ -369,3 +395,12 @@ def test_admin_helper_hardening_and_uac_modes(admin, tmp_path):
     assert admin.get("/api/v1/system/uac").json()["mode"] == "portable"
     assert admin.put("/api/v1/system/uac", json={"mode": "task"}).status_code == 409
     assert admin.post("/api/v1/system/uac/task").status_code == 409
+
+
+def test_prune_sessions_removes_reaped_mcp_sessions(admin):
+    service = admin.app.state.web_mcp.service
+    service.session_owners["dead-sid"] = ("c1", "web_mcp")
+    service.approvals.grant_session("c1", "mcp:dead-sid", "write")
+    service._prune_sessions()
+    assert "dead-sid" not in service.session_owners
+    assert not service.approvals.has_session_grant("c1", "mcp:dead-sid", "write")

@@ -17,9 +17,12 @@ class LogSettingsBody(BaseModel):
     max_mb: int = Field(ge=0, le=10240)
 
 
-def _read_uac(database, data_dir) -> dict:
+def _read_status_snapshot(service, database, data_dir) -> tuple[int, dict]:
+    with service.lock:
+        pending = len(service.approvals.pending())
     with connect(database) as db:
-        return desktop.uac_status(db, data_dir)
+        uac = desktop.uac_status(db, data_dir)
+    return pending, uac
 
 
 @router.get("/health")
@@ -31,10 +34,8 @@ def health() -> dict[str, str]:
 async def status(request: Request) -> dict:
     state = request.app.state
     service = state.web_mcp.service
-    with service.lock:
-        pending = len(service.approvals.pending())
-    uac = await asyncio.to_thread(
-        _read_uac, state.settings.database, state.settings.data_dir.resolve()
+    pending, uac = await asyncio.to_thread(
+        _read_status_snapshot, service, state.settings.database, state.settings.data_dir.resolve()
     )
     return {
         "pending_approvals": pending,

@@ -38,6 +38,16 @@ class Empty(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class UnlockedRead:
+    """Wrap read-only directory scans so MCPService releases self.lock before scanning."""
+
+    def __init__(self, fn):
+        self.fn = fn
+
+    def __call__(self):
+        return self.fn()
+
+
 class Project(Empty):
     workspace_id: UUID
 
@@ -621,37 +631,50 @@ def execute(
             tiers,
             allow_traverse=is_list_dir,
         )
-        entries, limited = scan(
-            target,
-            excluded,
-            recursive=not is_list_dir,
-            tiers=tiers,
-            data=data,
-            prefix_parts=prefix_parts,
-            allow_traverse=is_list_dir,
-        )
-        if (
-            is_list_dir
-            and prefix_parts
-            and effective_level(prefix_parts, tiers) == "none"
-            and has_standalone_sensitive_tier(tiers)
-            and not entries
-        ):
-            raise PermissionError
-        if is_list_dir:
-            return {
-                "entries": [{"name": p, "directory": d} for p, d in entries[:200]],
-                "truncated": limited or len(entries) > 200,
-            }
-        files = [p for p, d in entries if not d]
-        if name == "search_text":
-            return grep(target, files, args.query, data, row, excluded, limited, tiers)
-        if name == "search_files":
-            found = [p for p in files if args.query.casefold() in p.casefold()]
-            return {"matches": found[:200], "truncated": limited or len(found) > 200}
-        extensions = Counter(Path(p).suffix.casefold() for p in files)
-        return {
-            "files": len(files),
-            "extensions": dict(extensions.most_common(30)),
-            "truncated": limited or len(extensions) > 30,
-        }
+
+        def run_scan():
+            with workspace(
+                row,
+                data,
+                relative,
+                excluded,
+                file=False,
+                tiers=tiers,
+                allow_traverse=is_list_dir,
+            ) as scan_target:
+                entries, limited = scan(
+                    scan_target,
+                    excluded,
+                    recursive=not is_list_dir,
+                    tiers=tiers,
+                    data=data,
+                    prefix_parts=prefix_parts,
+                    allow_traverse=is_list_dir,
+                )
+                if (
+                    is_list_dir
+                    and prefix_parts
+                    and effective_level(prefix_parts, tiers) == "none"
+                    and has_standalone_sensitive_tier(tiers)
+                    and not entries
+                ):
+                    raise PermissionError
+                if is_list_dir:
+                    return {
+                        "entries": [{"name": p, "directory": d} for p, d in entries[:200]],
+                        "truncated": limited or len(entries) > 200,
+                    }
+                files = [p for p, d in entries if not d]
+                if name == "search_text":
+                    return grep(scan_target, files, args.query, data, row, excluded, limited, tiers)
+                if name == "search_files":
+                    found = [p for p in files if args.query.casefold() in p.casefold()]
+                    return {"matches": found[:200], "truncated": limited or len(found) > 200}
+                extensions = Counter(Path(p).suffix.casefold() for p in files)
+                return {
+                    "files": len(files),
+                    "extensions": dict(extensions.most_common(30)),
+                    "truncated": limited or len(extensions) > 30,
+                }
+
+        return UnlockedRead(run_scan)

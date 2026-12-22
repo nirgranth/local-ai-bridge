@@ -278,7 +278,10 @@ def _is_global_ip_literal(host: str) -> bool | None:
 
 def origin(url):
     parts = urlsplit(url)
-    host = (parts.hostname or "").rstrip(".").casefold()
+    raw_host = parts.hostname or ""
+    if raw_host.endswith("."):
+        raise PermissionError
+    host = raw_host.casefold()
     if (
         not host
         or parts.username is not None
@@ -318,10 +321,10 @@ def _pin_public_host(scheme: str, host: str, port: int) -> list[str]:
     if not resolved:
         raise PermissionError
     if _is_global_ip_literal(host) is True:
-        return []
+        return ["--host-resolver-rules=MAP * ~NOTFOUND"]
     pinned = resolved[0]
     mapped = f"[{pinned}]" if ":" in pinned else pinned
-    return [f"--host-resolver-rules=MAP {host} {mapped}"]
+    return [f"--host-resolver-rules=MAP {host} {mapped},MAP * ~NOTFOUND"]
 
 
 def browse(url, steps):

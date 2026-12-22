@@ -22,7 +22,7 @@ from ..database import connect, transaction
 from .approvals import Approvals
 from .management import audit, create_feedback, management
 from .permissions import fixed_drives
-from .tools import TOOLS, definitions, execute
+from .tools import TOOLS, UnlockedRead, definitions, execute
 
 __all__ = ["MCPService"]
 
@@ -186,6 +186,20 @@ class MCPService:
                 )
             )
 
+    def _prune_sessions(self) -> None:
+        transport = getattr(self, "stateful_transport", None)
+        live = getattr(transport, "_server_instances", None) if transport else None
+        if not isinstance(live, dict):
+            return
+        stale = [sid for sid in self.session_owners if sid not in live]
+        if not stale:
+            return
+        for sid in stale:
+            self.session_owners.pop(sid, None)
+        stale_keys = {f"mcp:{sid}" for sid in stale}
+        with self.lock:
+            self.approvals.purge_sessions(lambda sk: sk in stale_keys)
+
     def _list(self, client_id, surface: str = "default"):
         with self.lock, connect(self.database) as db:
             items = definitions(grants(db, client_id))
@@ -266,7 +280,9 @@ class MCPService:
                                 uac_mode=uac_mode,
                                 cli_rules=cli_rules,
                             )
-                    if callable(result):
+                    if isinstance(result, UnlockedRead):
+                        result = result()
+                    elif callable(result):
                         audit(db, operation, target, "started", actor)
                         self.activity_log.write(
                             category="tool",
@@ -471,6 +487,7 @@ class MCPService:
             return {"type": "http.request", "body": raw, "more_body": False}
 
         if "initialize" in methods:
+            self._prune_sessions()
 
             async def capture_session(message):
                 if message["type"] == "http.response.start":

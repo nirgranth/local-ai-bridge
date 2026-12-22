@@ -72,17 +72,22 @@ BLOCKED_METACHARS = ("\n", "\r", "\0", ";", "|", "&", "`", "$", ">", "<", "(", "
 BLOCKED_PS_FLAGS = {"-command", "-c", "-encodedcommand", "-enc", "-executionpolicy"}
 BLOCKED_PS_PROVIDERS = (
     "cert:",
+    "certificate::",
     "hklm:",
     "hkcu:",
     "hkcr:",
     "hku:",
     "hkcc:",
     "registry::",
+    "filesystem::",
+    "environment::",
     "wsman:",
     "function:",
     "variable:",
     "alias:",
 )
+_PS_PARAM_PREFIX_RE = re.compile(r"^[-\u2013\u2014\u2015][a-z0-9_-]*:")
+_UNICODE_DASH_TRANS = str.maketrans("\u2013\u2014\u2015", "---")
 
 
 def _parse_repeat_max(pattern: str, pos: int) -> tuple[bool, int] | None:
@@ -380,13 +385,28 @@ def read_only_git(command: str) -> list[str] | None:
 
 
 def _has_unsafe_read_only_target(token: str) -> bool:
-    # Block UNC/network paths (outbound SMB NetNTLM auth) and sensitive PS providers.
-    normalized = token.replace("/", "\\")
-    if normalized.startswith("\\\\") or "::\\\\" in normalized or "://" in token:
+    # Strip optional -Param: prefix and split comma-separated PowerShell path arrays.
+    stripped = _PS_PARAM_PREFIX_RE.sub("", token)
+    for part in stripped.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        normalized = item.replace("/", "\\")
+        if "\\\\" in normalized or "://" in item:
+            return True
+        if normalized.startswith(BLOCKED_PS_PROVIDERS) or any(
+            f"::{p}" in normalized or f"\\{p}" in normalized for p in BLOCKED_PS_PROVIDERS
+        ):
+            return True
+    return False
+
+
+def _is_blocked_ps_flag(token: str) -> bool:
+    flag = token.translate(_UNICODE_DASH_TRANS).split(":", 1)[0]
+    if flag in BLOCKED_PS_FLAGS:
         return True
-    return normalized.startswith(BLOCKED_PS_PROVIDERS) or any(
-        f"::{p}" in normalized for p in BLOCKED_PS_PROVIDERS
-    )
+    # Block -ComputerName (abbreviated -comp* and alias -cn) on read-only cmdlets.
+    return (flag.startswith("-comp") and "-computername".startswith(flag)) or flag == "-cn"
 
 
 def is_read_only_command(command: str) -> bool:
@@ -396,7 +416,7 @@ def is_read_only_command(command: str) -> bool:
     if tokens[0].casefold() in ("git", "git.exe"):
         return read_only_git(command) is not None
     lowered = [_normalize_token(tok) for tok in tokens]
-    if any(tok in BLOCKED_PS_FLAGS for tok in lowered[1:]):
+    if any(_is_blocked_ps_flag(tok) for tok in lowered[1:]):
         return False
     if any(_has_unsafe_read_only_target(tok) for tok in lowered[1:]):
         return False

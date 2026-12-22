@@ -261,7 +261,7 @@ def write_pair(db, cid, body):
 
 
 @router.post("/clients", status_code=201)
-async def add(request: Request, body: WebClient):
+def add(request: Request, body: WebClient):
     hub = request.app.state.web_mcp
     cid = str(uuid4())
     with hub.service.lock, connect(hub.service.database) as db, transaction(db):
@@ -282,7 +282,7 @@ async def add(request: Request, body: WebClient):
 
 
 @router.post("/clients/{client_id}/rotate")
-async def rotate(request: Request, client_id: UUID, body: Pair):
+def rotate(request: Request, client_id: UUID, body: Pair):
     hub = request.app.state.web_mcp
     cid = str(client_id)
     with hub.service.lock, connect(hub.service.database) as db, transaction(db):

@@ -146,7 +146,16 @@ class Public:
         is_probe_request = (
             auth.is_probe_token(token_value)
             if path == mcp_path
-            else (auth.probe is not None and method in ("GET", "POST", "DELETE"))
+            else (
+                auth.probe is not None
+                and method == "GET"
+                and path
+                in (
+                    auth.resource_metadata_path,
+                    auth.resource_metadata_fallback_path,
+                    auth.issuer_metadata_path,
+                )
+            )
         )
         if self.rate_limit > 0 and not is_probe_request:
             now = time.monotonic()

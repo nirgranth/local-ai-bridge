@@ -594,7 +594,7 @@ def management(database, lock, approvals, activity_log=None):
         return Response(status_code=204)
 
     @router.delete("/mcp/clients/{client_id}", status_code=204)
-    async def revoke(client_id: UUID, request: Request):
+    def revoke(client_id: UUID, request: Request):
         key = str(client_id)
         with lock, connect(database) as db, transaction(db):
             cursor = db.execute(

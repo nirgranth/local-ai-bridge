@@ -8,6 +8,7 @@ import secrets
 import time
 from urllib.parse import parse_qsl, unquote_plus, urlencode
 
+from anyio import to_thread
 from mcp.server.auth.handlers.revoke import RevocationHandler
 from mcp.server.auth.handlers.token import TokenHandler
 from mcp.server.auth.middleware.client_auth import ClientAuthenticator
@@ -288,22 +289,15 @@ class Issuer:
                 details={"client_ip": ip, "client_id": q.get("client_id"), "status": 400},
             )
             return Response("Unknown AI connection. Check the Client ID in Local AI Bridge.", 400)
-        ip_key = ip or ""
-        if ip_key and sum(1 for item in self.pending.values() if item[3] == ip_key) >= 16:
-            self._log(
-                level="warning",
-                category="security",
-                event="oauth.pending_limit",
-                outcome="rejected",
-                message="Too many pending OAuth authorization requests from one client",
-                details={"client_ip": ip, "status": 429},
-            )
-            return Response(status_code=429)
+        client_entries = [k for k, item in self.pending.items() if item[1] == row[0]]
+        if len(client_entries) >= 32:
+            oldest_for_client = min(client_entries, key=lambda k: self.pending[k][0])
+            self.pending.pop(oldest_for_client, None)
         if len(self.pending) >= 128:
             oldest = min(self.pending.items(), key=lambda item: item[1][0])[0]
             self.pending.pop(oldest, None)
         session = random_key()
-        self.pending[digest(session)] = (time.time() + 600, row[0], dict(q), ip_key, 0)
+        self.pending[digest(session)] = (time.time() + 600, row[0], dict(q), ip or "", 0)
         self._log(
             category="auth",
             event="oauth.authorize_form",
@@ -385,8 +379,12 @@ class Issuer:
             db.execute("DELETE FROM web_sessions WHERE mcp_id=?", (cid,))
             audit(db, "web_mcp.consent", cid)
         self.forget(cid)
-        with self.service.lock:
-            self.service.approvals.cancel(client_id=cid)
+
+        def _cancel():
+            with self.service.lock:
+                self.service.approvals.cancel(client_id=cid)
+
+        await to_thread.run_sync(_cancel)
         code = random_key()
         self.codes[code] = AuthorizationCode(
             code=code,
@@ -656,8 +654,12 @@ class Issuer:
         with connect(self.service.database) as db:
             db.execute("DELETE FROM web_sessions WHERE mcp_id=?", (token.subject,))
         self.forget(token.subject)
-        with self.service.lock:
-            self.service.approvals.cancel(client_id=token.subject)
+
+        def _cancel():
+            with self.service.lock:
+                self.service.approvals.cancel(client_id=token.subject)
+
+        await to_thread.run_sync(_cancel)
         self._log(
             category="auth",
             event="oauth.token_revoked",
