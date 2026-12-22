@@ -127,6 +127,7 @@ class MCPService:
         self.database = database
         self.activity_log = activity_log or ActivityLog(database.parent / "bridge.log")
         self.lock = Lock()
+        self._session_lock = Lock()
         self.approvals = Approvals()
         self.session_owners: dict[str, tuple[str, str]] = {}
         self.sharing_epochs: dict[str, str] = {"web_mcp": uuid4().hex, "remote": uuid4().hex}
@@ -161,9 +162,7 @@ class MCPService:
             )
 
     def bump_epoch(self, surface: str = "web_mcp"):
-        with self.lock:
-            old_epoch = self.sharing_epochs.get(surface)
-            self.sharing_epochs[surface] = uuid4().hex
+        with self._session_lock:
             removed_sids = {
                 sid
                 for sid, (_, owner_surface) in self.session_owners.items()
@@ -171,6 +170,9 @@ class MCPService:
             }
             for sid in removed_sids:
                 self.session_owners.pop(sid, None)
+        with self.lock:
+            old_epoch = self.sharing_epochs.get(surface)
+            self.sharing_epochs[surface] = uuid4().hex
             removed_keys = {f"mcp:{sid}" for sid in removed_sids}
             old_suffix = f":{surface}:{old_epoch}" if old_epoch else None
             self.approvals.purge_sessions(
@@ -184,16 +186,20 @@ class MCPService:
         with self.lock:
             self.approvals.clear_session(client_id, f"mcp:{mcp_sid}")
 
-    def _prune_sessions(self) -> None:
+    def _live_session_ids(self) -> frozenset[str] | None:
         transport = getattr(self, "stateful_transport", None)
         live = getattr(transport, "_server_instances", None) if transport else None
-        if not isinstance(live, dict):
+        return frozenset(live) if isinstance(live, dict) else None
+
+    def _prune_sessions(self, live_sids: frozenset[str] | None) -> None:
+        if live_sids is None:
             return
-        stale = [sid for sid in self.session_owners if sid not in live]
+        with self._session_lock:
+            stale = [sid for sid in self.session_owners if sid not in live_sids]
+            for sid in stale:
+                self.session_owners.pop(sid, None)
         if not stale:
             return
-        for sid in stale:
-            self.session_owners.pop(sid, None)
         stale_keys = {f"mcp:{sid}" for sid in stale}
         with self.lock:
             self.approvals.purge_sessions(lambda sk: sk in stale_keys)
@@ -421,7 +427,8 @@ class MCPService:
             finally:
                 self.approvals.tickets.clear()
                 self.approvals.session_grants.clear()
-                self.session_owners.clear()
+                with self._session_lock:
+                    self.session_owners.clear()
 
     async def __call__(self, scope, receive, send):
         state = scope.get("state", {})
@@ -441,7 +448,9 @@ class MCPService:
         headers = Headers(scope=scope)
         mcp_sid = headers.get(MCP_SESSION_ID_HEADER)
         if mcp_sid:
-            if self.session_owners.get(mcp_sid) != (client_id, surface):
+            with self._session_lock:
+                owner = self.session_owners.get(mcp_sid)
+            if owner != (client_id, surface):
                 self.activity_log.write(
                     level="warning",
                     category="mcp",
@@ -455,7 +464,8 @@ class MCPService:
                 return await Response(status_code=404)(scope, receive, send)
             await self.stateful_transport.handle_request(scope, receive, send)
             if scope["method"] == "DELETE":
-                self.session_owners.pop(mcp_sid, None)
+                with self._session_lock:
+                    self.session_owners.pop(mcp_sid, None)
                 await to_thread.run_sync(self._clear_mcp_session, client_id, mcp_sid)
                 self.activity_log.write(
                     category="mcp",
@@ -491,14 +501,17 @@ class MCPService:
             return {"type": "http.request", "body": raw, "more_body": False}
 
         if "initialize" in methods:
-            await to_thread.run_sync(self._prune_sessions)
+            live_sids = self._live_session_ids()
+            if live_sids is not None:
+                await to_thread.run_sync(self._prune_sessions, live_sids)
 
             async def capture_session(message):
                 if message["type"] == "http.response.start":
                     for k, v in message.get("headers", []):
                         if k.lower() == MCP_SESSION_ID_HEADER.encode():
                             sid = v.decode("latin1")
-                            self.session_owners[sid] = (client_id, surface)
+                            with self._session_lock:
+                                self.session_owners[sid] = (client_id, surface)
                             self.activity_log.write(
                                 category="mcp",
                                 event="mcp.session_open",

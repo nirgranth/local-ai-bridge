@@ -405,9 +405,9 @@ def _is_blocked_ps_flag(token: str) -> bool:
     flag = token.translate(_UNICODE_DASH_TRANS).split(":", 1)[0]
     if flag in BLOCKED_PS_FLAGS:
         return True
-    # Block -ComputerName (-com* / -cn) and -CimSession (-ci*) on read-only cmdlets.
+    # Block -ComputerName (-co* / -cn) and -CimSession (-ci*) on read-only cmdlets.
     return (
-        (flag.startswith("-com") and "-computername".startswith(flag))
+        (flag.startswith("-co") and "-computername".startswith(flag))
         or (flag.startswith("-ci") and "-cimsession".startswith(flag))
         or flag == "-cn"
     )

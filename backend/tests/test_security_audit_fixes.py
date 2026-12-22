@@ -48,6 +48,9 @@ def test_read_only_cli_blocks_unc_and_sensitive_providers():
         r"Get-ChildItem Microsoft.PowerShell.Security\Certificate::CurrentUser\My",
         "Get-Service -ComputerName remote-pc",
         "Get-Service -com remote-pc",
+        "Get-Service -co remote-pc",
+        "Get-Service -co:remote-pc",
+        "Get-Process \u2014co remote-pc",
         "Get-Service -com:remote-pc",
         "Get-Process -comp remote-pc",
         "Get-Service -cn remote-pc",
@@ -408,8 +411,10 @@ def test_admin_helper_hardening_and_uac_modes(admin, tmp_path):
 
 def test_prune_sessions_removes_reaped_mcp_sessions(admin):
     service = admin.app.state.web_mcp.service
-    service.session_owners["dead-sid"] = ("c1", "web_mcp")
+    with service._session_lock:
+        service.session_owners["dead-sid"] = ("c1", "web_mcp")
     service.approvals.grant_session("c1", "mcp:dead-sid", "write")
-    service._prune_sessions()
-    assert "dead-sid" not in service.session_owners
+    service._prune_sessions(service._live_session_ids())
+    with service._session_lock:
+        assert "dead-sid" not in service.session_owners
     assert not service.approvals.has_session_grant("c1", "mcp:dead-sid", "write")
