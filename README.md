@@ -64,3 +64,19 @@ uv run --locked pytest -v --tb=short -W error
 npm.cmd run --prefix desktop build
 npm.cmd test --prefix desktop
 ```
+
+
+## License
+
+Local AI Bridge is source-available software distributed
+under a proprietary non-commercial license.
+
+Personal and non-commercial use is permitted under
+the terms described in [LICENSE.md](LICENSE.md).
+
+Commercial use, redistribution for commercial purposes,
+and commercial integration require separate written
+permission from the copyright holder.
+
+For commercial licensing inquiries, please contact
+the project owner.
